@@ -78,6 +78,8 @@ main { display: grid; gap: 1.25rem; align-items: start; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 legend { padding: 0; margin-bottom: .4rem; font-size: .875rem; font-weight: 600; }
 .segments { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: .1875rem; background: var(--well); border-radius: .6rem; padding: .1875rem; }
+.thirds { grid-auto-flow: row; grid-template-columns: repeat(3, 1fr); }
+.thirds .wide { grid-column: span 2; }
 .segments label { position: relative; cursor: pointer; }
 .segments input { position: absolute; opacity: 0; }
 .segments span { display: grid; place-items: center; min-height: 2.5rem; padding: 0 .25rem; border-radius: .45rem; font-size: .9375rem; white-space: nowrap; }

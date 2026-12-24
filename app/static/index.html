@@ -36,10 +36,15 @@
         <div id="options" class="options">
           <fieldset id="openings">
             <legend>Opening</legend>
-            <div class="segments">
-              <label><input type="radio" name="opening" value="swirl" checked><span>Tsunami swirl</span></label>
+            <div class="segments thirds">
+              <label><input type="radio" name="opening" value="swirl" checked><span>Swirl</span></label>
+              <label><input type="radio" name="opening" value="bang"><span>Big Bang</span></label>
+              <label><input type="radio" name="opening" value="birds"><span>Birds</span></label>
+              <label class="wide"><input type="radio" name="opening" value="name"><span>Name or message</span></label>
               <label><input type="radio" name="opening" value="none"><span>None</span></label>
             </div>
+            <input id="message" type="text" maxlength="30" placeholder="Like Happy Birthday Maa" aria-label="Name or message"
+                   autocomplete="off" spellcheck="false" hidden>
           </fieldset>
           <fieldset id="motions" hidden>
             <legend>Animation</legend>

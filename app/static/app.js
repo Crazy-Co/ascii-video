@@ -38,6 +38,7 @@ function clearFile() {
   $("pick-title").textContent = "Choose a photo or video";
   $("pick-hint").textContent = `Photos become a ${limits.photo_seconds}-second video`;
   $("badge").textContent = "Example";
+  Preview.set(chosen());
   Preview.demo();
 }
 
@@ -62,6 +63,7 @@ function choose(picked) {
   if (picked.type.startsWith("image/")) {
     $("motions").hidden = false;
     matchOpening();
+    Preview.set(chosen());
     media = new Image();
     media.onload = () => { Preview.photo(media); $("badge").textContent = "Live preview"; };
   } else {
@@ -101,7 +103,9 @@ function chosen() {
   const data = new FormData($("form"));
   const set = data.get("set");
   return {
-    look: data.get("look"), detail: data.get("detail"), motion: data.get("motion"), opening: data.get("opening"),
+    look: data.get("look"), detail: data.get("detail"), motion: data.get("motion"), message: $("message").value,
+    // "Type" builds the photo from nothing by itself, so it has no separate opening.
+    opening: !$("motions").hidden && data.get("motion") === "type" ? "none" : data.get("opening"),
     chars: set === "own" ? $("own").value : set,
   };
 }
@@ -112,12 +116,15 @@ $("options").addEventListener("input", (event) => {
     if (!$("own").hidden) $("own").focus();
   }
   matchOpening();
+  if (event.target.value === "name") $("message").focus();
   Preview.set(chosen());
 });
 
-// "Type" builds the photo from nothing by itself, so it has no separate opening.
 function matchOpening() {
-  $("openings").hidden = !$("motions").hidden && chosen().motion === "type";
+  const data = new FormData($("form")), named = data.get("opening") === "name";
+  $("openings").hidden = !$("motions").hidden && data.get("motion") === "type";
+  $("message").hidden = !named;
+  $("message").required = named && !$("openings").hidden;
 }
 
 // --- progress ---------------------------------------------------------------
@@ -268,7 +275,8 @@ fetch("/api/config").then((reply) => reply.json()).then((config) => {
   $("limits").textContent = `Free, no sign-up. Videos up to ${config.max_seconds} seconds, files up to ${config.max_mb} MB. Your file is deleted as soon as it's converted.`;
 }).catch(() => {});
 
-Preview.set(chosen()); // browsers can restore earlier choices after a refresh
+matchOpening(); // browsers can restore earlier choices after a refresh
+Preview.set(chosen());
 $("own").hidden = new FormData($("form")).get("set") !== "own";
 Preview.demo();
 const saved = sessionStorage.getItem(SAVED);

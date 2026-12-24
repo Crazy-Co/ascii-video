@@ -1,9 +1,9 @@
 // Draws the ASCII look live in the browser, so people see it before they wait.
-// It mirrors app/converter.py, app/photo.py and app/swirl.py: change them together.
+// It mirrors app/converter.py, app/photo.py and app/openings.py: change them together.
 const Preview = (() => {
   const CELLS = { chunky: [10, 20], normal: [7, 14], fine: [5, 10] };
   const STANDARD = " .`'-,:;~_^\"!/=+*<>i?lcrtjvxzsunoeaJLCYXTZUOQ0dbpqkhmwMWB8&%$#@";
-  const LONG_SIDE = 854, FPS = 15, LOOP = 10, INTRO = 3.5, OVERSAMPLE = 3;
+  const LONG_SIDE = 854, FPS = 15, LOOP = 10, INTROS = { swirl: 3.5, bang: 3.5, birds: 4, name: 4.5 }, OVERSAMPLE = 3;
   const canvas = document.getElementById("preview");
   const screen = canvas.getContext("2d");
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -14,7 +14,7 @@ const Preview = (() => {
     return g;
   };
 
-  let options = { look: "mono", detail: "normal", chars: "", motion: "zoom", opening: "none" };
+  let options = { look: "mono", detail: "normal", chars: "", motion: "zoom", opening: "none", message: "" };
   let source = null; // { kind: "demo" | "photo" | "video", element, width, height }
   let atlas, grid, small, sharp, sharpPixels, still, frame, rain, noise, riders;
   let began = 0, last = 0, playing = true;
@@ -184,74 +184,142 @@ const Preview = (() => {
     screen.putImageData(frame, 0, 0);
   }
 
-  // --- the opening: a wave, a whirlpool, then the picture ---
+  // --- openings: characters fly around, then form the picture ---
 
   function smooth(value, start, end) {
     const x = Math.min(Math.max((value - start) / (end - start), 0), 1);
     return x * x * (3 - 2 * x);
   }
 
-  function makeRiders() {
-    const { cols, rows } = grid;
-    return Array.from({ length: cols * rows }, (_, n) => {
-      const [a, b, c, d] = [Math.random(), Math.random(), Math.random(), Math.random()];
-      const homeX = (n % cols + 0.5) / cols, homeY = (Math.floor(n / cols) + 0.5) / rows;
-      const reach = Math.hypot(homeX - 0.5, homeY - 0.5) / 0.7071;
-      const ring = 0.12 + 0.88 * (0.75 * reach + 0.25 * c);
-      let angle = Math.atan2(homeY - 0.5, homeX - 0.5) + 0.5 * (d - 0.5);
-      angle += 0.3 * Math.sin(3 * angle - 9 * ring);
-      const far = 1.3 * c ** 1.3, along = b / 0.24;
-      return {
-        a, homeX, homeY, ring, angle, far,
-        glow: 0.22 + 0.3 * b,
-        lip: b < 0.24,
-        line: (Math.floor(d * 16) + 0.45 * a) / 16,
-        surface: 0.8 - 0.66 * Math.exp(-((far / 0.55) ** 2)),
-        bend: along * 1.35 * Math.PI - Math.PI / 2,
-        curl: (0.2 - 0.1 * along) * (1 - 0.5 * (1 - along) * (Math.floor(d * 5) + 0.4 * a) / 5),
-        land: 0.52 + 0.28 * (0.7 * reach + 0.3 * a),
-      };
-    });
+  function shuffle(list) {
+    for (let i = list.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [list[i], list[j]] = [list[j], list[i]];
+    }
+    return list;
   }
 
+  // The words drawn as large as they fit: their shape, and spots that fill it.
+  function writeMessage(text, width, height) {
+    text = text.trim().replace(/\s+/g, " ") || "Your name";
+    let best = { size: 0, lines: [text] };
+    for (let limit = 1; limit <= text.length; limit++) {
+      const lines = [];
+      for (const word of text.split(" ")) {
+        if (lines.length && lines.at(-1).length + 1 + word.length <= limit) lines[lines.length - 1] += " " + word;
+        else lines.push(word);
+      }
+      const longest = Math.max(...lines.map((line) => line.length));
+      const size = Math.floor(Math.min(width * 0.9 / (longest * 0.6), height * 0.8 / (lines.length * 1.15)));
+      if (size > best.size) best = { size, lines };
+    }
+    const g = make(width, height);
+    g.font = `700 ${best.size}px "JetBrains Mono", monospace`;
+    g.textAlign = "center";
+    best.lines.forEach((line, i) => {
+      g.fillText(line, width / 2, height / 2 + (i - (best.lines.length - 1) / 2) * best.size * 1.15 + best.size * 0.36);
+    });
+    const data = g.getImageData(0, 0, width, height).data, spots = [];
+    const shape = Uint8Array.from({ length: width * height }, (_, i) => data[i * 4 + 3] > 128);
+    for (let y = 0; y < height; y += grid.h * 0.4) {
+      for (let x = 0; x < width; x += grid.w * 0.7) if (shape[Math.floor(y) * width + Math.floor(x)]) spots.push([x, y]);
+    }
+    return { shape, spots: shuffle(spots) };
+  }
+
+  function makeRiders() {
+    const { cols, rows, w, h } = grid, midX = canvas.width / 2, midY = canvas.height / 2, half = Math.hypot(midX, midY);
+    const count = cols * rows, top = atlas.masks.length - 1, gap = 1.7 * h / half;
+    const words = options.opening === "name" ? writeMessage(options.message, canvas.width, canvas.height) : { spots: [] };
+    const order = shuffle(Array.from({ length: count }, (_, i) => i)), spots = words.spots.slice(0, count);
+    if (!spots.length) spots.push([midX, midY]);
+    const list = Array.from({ length: count }, (_, n) => {
+      const [a, b, c, d] = [Math.random(), Math.random(), Math.random(), Math.random()];
+      const homeX = (n % cols + 0.5) * w, homeY = (Math.floor(n / cols) + 0.5) * h;
+      const reach = Math.hypot(homeX - midX, homeY - midY) / half, wide = Math.sqrt(-2 * Math.log(1 - 0.98 * a));
+      const [wordX, wordY] = spots[order[n] % spots.length];
+      return {
+        a, b, c, d, homeX, homeY, reach, wordX, wordY,
+        angle: Math.atan2(homeY - midY, homeX - midX),
+        dim: 0.22 + 0.3 * b,
+        ring: (Math.floor(reach / gap) + 0.5 + 0.45 * (a - 0.5)) * gap,
+        spread: 0.3 + 6 * smooth(reach * half / Math.min(midX, midY), 0.85, 1.25),
+        one: wide * Math.cos(2 * Math.PI * d), two: wide * Math.sin(2 * Math.PI * d), three: 2.4 * (b + c - 1),
+        spare: options.opening === "name" && order[n] >= spots.length,
+        heavy: top - Math.floor(a * Math.min(12, top)),
+      };
+    });
+    return { list, shape: words.shape, midX, midY, half };
+  }
+
+  // Where a character is at time p (0 to 1), how settled it is, and how white-hot.
+  const paths = {
+    swirl(o, p, { midX, midY, half }) {
+      const stop = 0.7 + 0.22 * o.reach + 0.05 * o.b, left = Math.min(Math.max(1 - p / stop, 0), 1) ** 1.4;
+      const turned = o.angle + o.spread * (o.d - 0.5) + 2 * Math.PI * (1.1 + 1.3 * (1 - o.reach)) * left;
+      return [midX + o.ring * half * Math.cos(turned), midY + o.ring * half * Math.sin(turned), smooth(p, stop - 0.24, stop), 0];
+    },
+    bang(o, p, { midX, midY, half }) {
+      const burst = Math.min(Math.max((p - 0.16) / 0.42, 0), 1);
+      const speed = o.b < 0.25 ? 0.95 + 0.1 * o.a : 0.15 + 0.8 * o.c;
+      const spark = 0.035 * Math.sqrt(o.c) * (0.4 + p / 0.16 * 0.6) * (1 + 0.15 * Math.sin(90 * p));
+      const away = (spark + speed * (1 - (1 - burst) ** 3)) * half, turned = o.angle + 1.2 * (o.d - 0.5) + 0.5 * burst;
+      const land = 0.48 + 0.22 * o.reach + 0.06 * o.a;
+      return [midX + away * Math.cos(turned), midY + away * Math.sin(turned), smooth(p, land, land + 0.2), 1 - smooth(p, 0.18, 0.45)];
+    },
+    birds(o, p, { midX, midY }) {
+      const near = o.one * Math.cos(5 * p) + o.three * Math.sin(5 * p), late = p - 0.045 * near, path = 2 * Math.PI * late;
+      const flockX = 0.5 + 0.24 * Math.sin(1.5 * path - 1) - 1.1 * (1 - smooth(late, -0.12, 0.16));
+      const flockY = 0.48 + 0.17 * Math.sin(2.2 * path + 0.4), body = 1 + 0.35 * Math.sin(9 * p);
+      const land = 0.5 + 0.22 * o.homeX / (2 * midX) + 0.06 * o.b;
+      return [
+        (flockX + 0.13 * near * body) * 2 * midX,
+        (flockY + 0.07 * o.two / body + 0.1 * Math.sin(2.2 * near + 12 * p) * body) * 2 * midY,
+        smooth(p, land, land + 0.2), 0,
+      ];
+    },
+    name(o, p, { half }) {
+      const gather = smooth(p, 0.1 * o.b, 0.12 + 0.1 * o.b);
+      const blast = (1 - (1 - Math.min(Math.max((p - 0.6) / 0.3, 0), 1)) ** 2) * 0.3 * half * (0.3 + o.a);
+      const land = 0.64 + 0.12 * o.a;
+      return [
+        o.homeX + (o.wordX - o.homeX) * gather + blast * Math.cos(2 * Math.PI * o.d),
+        o.homeY + (o.wordY - o.homeY) * gather + blast * Math.sin(2 * Math.PI * o.d),
+        smooth(p, land, land + 0.2), o.spare ? 0 : gather * (1 - smooth(p, 0.6, 0.75)),
+      ];
+    },
+  };
+
   function paintOpening(p) {
-    const [cells, swap] = cellsAt(0), { w, h } = grid, out = frame.data;
+    const [cells, swap] = cellsAt(0), { w, h } = grid, out = frame.data, kind = options.opening;
     const width = canvas.width, height = canvas.height, color = options.look === "color";
     for (let i = 0; i < out.length; i += 4) { out[i] = out[i + 1] = out[i + 2] = 0; out[i + 3] = 255; }
-    for (const [time, brightness] of [[Math.max(p - 0.5 / (INTRO * FPS), 0), 0.4], [p, 1]]) {
-      const front = -0.25 + time / 0.3;
-      riders.forEach((o, n) => {
+    for (const [time, brightness] of [[Math.max(p - 0.5 / (INTROS[kind] * FPS), 0), 0.4], [p, 1]]) {
+      const words = kind === "name" && time < 0.6, trim = words && time >= 0.24;
+      const fade = kind === "birds" ? 1 : smooth(time, 0, 0.06), hidden = smooth(time, 0.6, 0.7);
+      riders.list.forEach((o, n) => {
+        if (words && o.spare) return;
         const red = cells[n * 4], green = cells[n * 4 + 1], blue = cells[n * 4 + 2];
         const gray = (red * 77 + green * 150 + blue * 29) >> 8, swapped = swap && swap[n] >= 0;
         const peak = Math.max(red, green, blue, 1), shade = swapped ? gray / 255 : atlas.shade[gray];
         let glyph = swapped ? swap[n] : atlas.lookup[gray];
-        const top = color ? shade * Math.max(red, green, blue) / peak : shade;
-        if (top < 0.25) glyph = 1 + Math.floor(o.a * (atlas.masks.length - 1));
+        if (shade < 0.25) glyph = 1 + Math.floor(o.a * (atlas.masks.length - 1));
+        if (words) glyph = o.heavy;
 
-        let x, y;
-        if (o.lip) {
-          x = front + o.curl * Math.cos(o.bend) * height / width;
-          y = 0.34 + o.curl * Math.sin(o.bend);
-        } else {
-          x = front - o.far - 0.2 * Math.sin(Math.PI * o.line) * Math.exp(-3 * o.far);
-          y = o.surface + (1.03 - o.surface) * o.line + 0.018 * Math.sin(12 * o.far + 26 * time + 5 * o.line);
-        }
-        const turned = o.angle + 2 * Math.PI * time * (0.9 + (1 - o.ring)), pull = o.ring * (0.68 - 0.18 * time);
-        const whirl = smooth(time, 0.25 + 0.06 * o.a, 0.45 + 0.08 * o.a), settle = smooth(time, o.land, o.land + 0.2);
-        x += (0.5 + pull * Math.cos(turned) - x) * whirl;
-        y += (0.5 + pull * Math.sin(turned) - y) * whirl;
-        const left = Math.round((x + (o.homeX - x) * settle) * width - w / 2);
-        const up = Math.round((y + (o.homeY - y) * settle) * height - h / 2);
+        const [x, y, settle, heat] = paths[kind](o, time, riders);
+        const left = Math.round(x + (o.homeX - x) * settle - w / 2), up = Math.round(y + (o.homeY - y) * settle - h / 2);
         if (left <= -w || up <= -h || left >= width || up >= height) return;
 
         const level = (part) => {
-          const own = color ? shade * part / peak : shade;
-          return brightness * (Math.max(own, o.glow) * (1 - settle) + own * settle);
+          const own = color ? shade * part / peak : shade, flying = Math.max(own, o.dim);
+          const glow = (flying + (1 - flying) * heat) * fade * (o.spare ? hidden : 1);
+          return brightness * (glow + (own - glow) * settle);
         };
         const r = level(red), g = level(green), b = level(blue), mask = atlas.masks[glyph];
         for (const i of atlas.inked[glyph]) {
           const px = left + i % w, py = up + Math.floor(i / w);
           if (px < 0 || py < 0 || px >= width || py >= height) continue;
+          if (trim && !riders.shape[py * width + px]) continue;
           const at = (py * width + px) * 4;
           out[at] = mask[i] * r; out[at + 1] = mask[i] * g; out[at + 2] = mask[i] * b;
         }
@@ -259,8 +327,6 @@ const Preview = (() => {
     }
     screen.putImageData(frame, 0, 0);
   }
-
-  const hasOpening = () => options.opening === "swirl" && !(source.kind === "photo" && options.motion === "type");
 
   function restart() {
     began = performance.now();
@@ -274,7 +340,7 @@ const Preview = (() => {
     last = now;
     paint.stale = false;
     if (calm.matches) return paint(0.5);
-    const intro = hasOpening() ? INTRO : 0, video = source.kind === "video" && source.element;
+    const intro = INTROS[options.opening] ?? 0, video = source.kind === "video" && source.element;
     let seconds = (now - began) / 1000;
     if (video ? video.ended : seconds >= LOOP) { restart(); seconds = 0; }
     if (seconds < intro) return paintOpening(Math.max(seconds, 0) / intro);
@@ -300,7 +366,7 @@ const Preview = (() => {
     photo: (element) => show({ kind: "photo", element, width: element.naturalWidth, height: element.naturalHeight }),
     video: (element) => show({ kind: "video", element, width: element.videoWidth, height: element.videoHeight }),
     set(changes) {
-      if (changes.motion !== options.motion || changes.opening !== options.opening) restart();
+      if (changes.motion !== options.motion || changes.opening !== options.opening || changes.message !== options.message) restart();
       options = { ...options, ...changes };
       rebuild();
       paint.stale = true;

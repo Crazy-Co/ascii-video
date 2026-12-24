@@ -148,6 +148,16 @@ def _draw(char: str, cell: tuple[int, int]) -> np.ndarray:
     return np.asarray(image, dtype=np.uint8)
 
 
+def undrawable(chars: str) -> list[str]:
+    """The characters our font has no picture for."""
+    big = (24, 48)
+    missing = _draw("\U0010ffff", big)
+    return [
+        c if c.isprintable() else "�" for c in dict.fromkeys(chars)
+        if not (glyph := _draw(c, big)).any() or np.array_equal(glyph, missing)
+    ]
+
+
 def clean_chars(text: str) -> str:
     """Validate a custom character set. Raises ConversionError if unusable."""
     chars = "".join(dict.fromkeys(c for c in text if not c.isspace()))
@@ -155,15 +165,9 @@ def clean_chars(text: str) -> str:
         return DEFAULT_CHARS
     if len(chars) > MAX_CHARS:
         raise ConversionError(f"Use at most {MAX_CHARS} different characters.")
-    big = (24, 48)
-    missing = _draw("\U0010ffff", big)
-    bad = [
-        c for c in chars
-        if not (glyph := _draw(c, big)).any() or np.array_equal(glyph, missing)
-    ]
-    if bad:
+    if bad := undrawable(chars):
         raise ConversionError(
-            f"We can't draw: {' '.join(c if c.isprintable() else '�' for c in bad)}  "
+            f"We can't draw: {' '.join(bad)}  "
             "Stick to letters, numbers and symbols."
         )
     # Shadows need an empty character or dark areas turn into a wall of text.
@@ -235,10 +239,11 @@ def convert(
     chars: str = DEFAULT_CHARS,
     limits: Limits = Limits(),
     on_progress: Callable[[float], None] = lambda fraction: None,
-    swirl: bool = False,
+    start: str = "none",
+    message: str = "",
 ) -> None:
-    """swirl adds an opening before the video, which then plays in full."""
-    from .swirl import SECONDS, opening
+    """start names an opening to add before the video, which then plays in full."""
+    from .openings import SECONDS, opening
 
     info = probe(source, limits)
     cell = DETAILS[detail]
@@ -248,7 +253,7 @@ def convert(
     # Some files don't state their length, so the frame count is checked too.
     max_frames = int((limits.max_seconds + 0.5) * info.fps) + 1
     expected = max(1, int((info.duration or limits.max_seconds) * info.fps))
-    intro = round(SECONDS * info.fps) if swirl else 0
+    intro = round(SECONDS.get(start, 0) * info.fps)
     decode = [
         *FFMPEG, "-threads", "1", *SAFE_INPUT, "-i", str(source),
         "-map", "0:V:0", "-t", str(limits.max_seconds + 2),
@@ -267,8 +272,8 @@ def convert(
                     "so trim it and try again."
                 )
             pixels = np.frombuffer(raw, dtype=np.uint8).reshape(rows, cols, 3)
-            if swirl and count == 1:
-                yield from opening(pixels, atlas, look, intro)
+            if intro and count == 1:
+                yield from opening(start, pixels, atlas, look, intro, message=message)
             yield render(pixels, atlas, look)
             on_progress(min(count / expected, 0.99))
 
@@ -299,7 +304,7 @@ def encode(
         *FFMPEG, "-f", "rawvideo", "-pix_fmt", "gray" if look == "mono" else "rgb24",
         "-s", f"{size[0]}x{size[1]}", "-framerate", fps, "-i", "pipe:0", *(sound or []),
         "-map", "0:v:0", *(["-map", "1:a:0?"] if sound else []),
-        "-t", str(max(limits.max_seconds, limits.photo_seconds) + 4),
+        "-t", str(max(limits.max_seconds, limits.photo_seconds) + 5.5),
         # H.264 needs even dimensions; pad by a pixel when the grid is odd.
         "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-threads", "1",

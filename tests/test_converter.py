@@ -100,7 +100,7 @@ def test_swirl_plays_before_the_video_and_its_sound(tmp_path):
     subprocess.run(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=320x180:d=2:r=15",
          "-f", "lavfi", "-i", "sine=d=2", "-shortest", str(source)], check=True)
-    converter.convert(source, target, swirl=True)
+    converter.convert(source, target, start="swirl")
     assert inspect(target)[1] == pytest.approx(5.5, abs=0.2)
     sound = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(target), "-af", "aresample=async=1:first_pts=0",

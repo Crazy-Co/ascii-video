@@ -13,7 +13,7 @@ from .converter import (
     DEFAULT_CHARS, DETAILS, Atlas, ConversionError, Limits, VideoInfo,
     build_atlas, encode, grid_size, render,
 )
-from .swirl import SECONDS, opening
+from .openings import SECONDS, opening
 
 MOTIONS = ("zoom", "wave", "type", "rain")
 FORMATS = ("JPEG", "PNG", "WEBP")
@@ -65,10 +65,12 @@ def load(path: Path, limits: Limits, cell: tuple[int, int]) -> tuple[Image.Image
 def frames(
     image: Image.Image, grid: tuple[int, int], atlas: Atlas, look: str, motion: str, count: int,
     intro: int = 0,
+    start: str = "none",
+    message: str = "",
 ) -> Iterator[np.ndarray]:
     """Every motion ends where it began, so the video loops cleanly.
 
-    intro is how many extra frames the swirl opening gets before the motion starts.
+    intro is how many extra frames the opening named by start gets before the motion starts.
 
     app/static/preview.js draws the same motions in the browser. Change both together.
     """
@@ -77,7 +79,7 @@ def frames(
     noise = random.random((rows, cols))
     y, x = np.mgrid[0:rows, 0:cols]
     across, down = (x + 0.5) / cols, (y + 0.5) / rows
-    speed, start = random.integers(2, 6, cols), random.random(cols)
+    speed, offset = random.integers(2, 6, cols), random.random(cols)
     still = np.asarray(image.resize(grid, Image.Resampling.BOX))
     sharp = np.asarray(image)
 
@@ -112,7 +114,7 @@ def frames(
             pixels = np.where(settling[:, :, None], np.maximum(pixels, 150), pixels).astype(np.uint8)
 
         elif motion == "rain":
-            behind = ((t * speed + start) % 1)[None, :] * 1.5 - down  # distance below the drop
+            behind = ((t * speed + offset) % 1)[None, :] * 1.5 - down  # distance below the drop
             glow = np.where(behind >= 0, np.exp(-behind * 4.5), 0)
             head = (behind >= 0) & (behind < 1.5 / rows)
             lit = still * (0.55 + 0.9 * glow)[:, :, None] + (45 * glow)[:, :, None]
@@ -121,7 +123,7 @@ def frames(
             swap = np.where(flicker, random.integers(1, len(atlas.chars), (rows, cols)), -1)
 
         if intro and number == 0:
-            yield from opening(pixels, atlas, look, intro, swap)
+            yield from opening(start, pixels, atlas, look, intro, swap, message)
         yield render(pixels, atlas, look, swap)
 
 
@@ -134,16 +136,18 @@ def animate(
     chars: str = DEFAULT_CHARS,
     limits: Limits = Limits(),
     on_progress: Callable[[float], None] = lambda fraction: None,
-    swirl: bool = False,
+    start: str = "none",
+    message: str = "",
 ) -> None:
     cell = DETAILS[detail]
     image, grid = load(source, limits, cell)
     atlas = build_atlas(chars, cell)
     count = max(1, round(limits.photo_seconds * limits.max_fps))
     # The opening is part of the ten seconds. "type" starts from nothing already.
-    intro = min(round(SECONDS * limits.max_fps), count // 2) if swirl and motion != "type" else 0
+    seconds = 0 if motion == "type" else SECONDS.get(start, 0)
+    intro = min(round(seconds * limits.max_fps), count // 2)
 
-    made = frames(image, grid, atlas, look, motion, count - intro, intro)
+    made = frames(image, grid, atlas, look, motion, count - intro, intro, start, message)
 
     def counted() -> Iterator[np.ndarray]:
         for done, frame in enumerate(made, 1):

@@ -14,6 +14,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .converter import ConversionError, Limits, clean_chars
 from .jobs import JobQueue, QueueFull
+from .openings import clean_message
 
 STATIC = Path(__file__).parent / "static"
 
@@ -65,19 +66,21 @@ def create_app() -> FastAPI:
         detail: Literal["chunky", "normal", "fine"] = "normal",
         chars: str = "",
         motion: Literal["zoom", "wave", "type", "rain"] = "zoom",
-        opening: Literal["none", "swirl"] = "none",
+        opening: Literal["none", "swirl", "bang", "birds", "name"] = "none",
+        message: str = "",
     ):
         """The request body is the photo or video itself. motion only affects photos."""
         jobs: JobQueue = app.state.jobs
         try:
             chars = clean_chars(chars)
+            message = clean_message(message) if opening == "name" else ""
         except ConversionError as error:
             raise HTTPException(422, str(error)) from None
         length = request.headers.get("content-length", "")
         if length.isdigit() and int(length) > max_bytes:
             raise HTTPException(413, too_big)
         try:
-            job = jobs.reserve(look, detail, chars, motion, opening == "swirl")
+            job = jobs.reserve(look, detail, chars, motion, opening, message)
         except QueueFull:
             raise HTTPException(
                 503, "Lots of people are converting right now. Please try again in a few minutes."

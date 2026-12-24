@@ -1,6 +1,6 @@
 # ASCII video maker
 
-A small website that turns photos and short videos into moving text art. Open the page, choose a file, see a live preview, download the result. Photos become a 10-second looping video with a zoom, wave, typing or rain animation. An optional 3.5-second opening sweeps the characters in as a tsunami, swirls them, then assembles the picture. No accounts, no database, no paid services.
+A small website that turns photos and short videos into moving text art. Open the page, choose a file, see a live preview, download the result. Photos become a 10-second looping video with a zoom, wave, typing or rain animation. An optional opening of 3.5 to 4.5 seconds comes first: characters swirl, explode, flock like birds or spell a message, then assemble into the picture. No accounts, no database, no paid services.
 
 ## Put it online for free
 
@@ -64,6 +64,6 @@ Jobs are kept in memory, so run a single instance with a single worker.
 
 ## How it works
 
-`app/converter.py` asks ffmpeg to shrink each frame to one pixel per character, converts it to grayscale, and swaps every pixel for a character that uses a matching amount of ink. ffmpeg then packs the frames and the original sound into an MP4. `app/photo.py` animates still photos with the same characters. `app/swirl.py` draws the opening. `app/jobs.py` is the waiting line, `app/main.py` the web server, and `app/static/` the page. `app/static/preview.js` redraws the same look in the browser for the live preview, so change it together with the Python.
+`app/converter.py` asks ffmpeg to shrink each frame to one pixel per character, converts it to grayscale, and swaps every pixel for a character that uses a matching amount of ink. ffmpeg then packs the frames and the original sound into an MP4. `app/photo.py` animates still photos with the same characters. `app/openings.py` draws the openings. `app/jobs.py` is the waiting line, `app/main.py` the web server, and `app/static/` the page. `app/static/preview.js` redraws the same look in the browser for the live preview, so change it together with the Python.
 
 The bundled JetBrains Mono and Onest fonts are under the SIL Open Font License (`app/fonts/OFL.txt` and `app/fonts/Onest-LICENSE.txt`).

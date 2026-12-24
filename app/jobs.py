@@ -28,6 +28,7 @@ class Job:
     detail: str
     chars: str
     motion: str = "zoom"
+    swirl: bool = False
     id: str = field(default_factory=lambda: secrets.token_urlsafe(16))
     status: str = "uploading"  # uploading -> queued -> working -> done | error
     progress: float = 0.0
@@ -56,13 +57,15 @@ class JobQueue:
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
 
-    def reserve(self, look: str, detail: str, chars: str, motion: str = "zoom") -> Job:
+    def reserve(
+        self, look: str, detail: str, chars: str, motion: str = "zoom", swirl: bool = False
+    ) -> Job:
         """Claim a place before the upload starts, so disk use stays bounded."""
         with self._changed:
             active = sum(job.finished_at is None for job in self._jobs.values())
             if active >= self.max_waiting:
                 raise QueueFull
-            job = Job(Path(tempfile.mkdtemp(dir=self.root)), look, detail, chars, motion)
+            job = Job(Path(tempfile.mkdtemp(dir=self.root)), look, detail, chars, motion, swirl)
             self._jobs[job.id] = job
             return job
 
@@ -129,7 +132,7 @@ class JobQueue:
         status = "error"
         started = time.monotonic()
         try:
-            options = (job.look, job.detail, job.chars, self.limits, progress)
+            options = (job.look, job.detail, job.chars, self.limits, progress, job.swirl)
             if is_photo(job.source):
                 animate(job.source, job.result, job.motion, *options)
             else:

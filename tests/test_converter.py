@@ -93,3 +93,17 @@ def test_rejects_huge_pictures_and_slow_jobs(clips, tmp_path):
         probe(clips / "wide.mp4", Limits(max_source_side=500))
     with pytest.raises(ConversionError, match="too long to convert"):
         convert(clips / "wide.mp4", tmp_path / "o.mp4", limits=Limits(timeout=0.01))
+
+
+def test_swirl_plays_before_the_video_and_its_sound(tmp_path):
+    source, target = tmp_path / "in.mp4", tmp_path / "out.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=320x180:d=2:r=15",
+         "-f", "lavfi", "-i", "sine=d=2", "-shortest", str(source)], check=True)
+    converter.convert(source, target, swirl=True)
+    assert inspect(target)[1] == pytest.approx(5.5, abs=0.2)
+    sound = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(target), "-af", "aresample=async=1:first_pts=0",
+         "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    loud = np.abs(np.frombuffer(sound, dtype=np.int16)) > 500
+    assert loud.argmax() / 8000 == pytest.approx(3.5, abs=0.1)

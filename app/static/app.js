@@ -33,6 +33,7 @@ function clearFile() {
   $("file").value = "";
   $("convert").disabled = true;
   $("motions").hidden = true;
+  matchOpening();
   $("pick").classList.remove("filled");
   $("pick-title").textContent = "Choose a photo or video";
   $("pick-hint").textContent = `Photos become a ${limits.photo_seconds}-second video`;
@@ -60,11 +61,12 @@ function choose(picked) {
   const url = URL.createObjectURL(picked);
   if (picked.type.startsWith("image/")) {
     $("motions").hidden = false;
+    matchOpening();
     media = new Image();
     media.onload = () => { Preview.photo(media); $("badge").textContent = "Live preview"; };
   } else {
     media = document.createElement("video");
-    Object.assign(media, { muted: true, loop: true, playsInline: true, preload: "auto" });
+    Object.assign(media, { muted: true, playsInline: true, preload: "auto" });
     media.onloadeddata = () => {
       if (Number.isFinite(media.duration) && media.duration > limits.max_seconds + 0.5) {
         const seconds = Math.round(media.duration);
@@ -75,7 +77,6 @@ function choose(picked) {
       if (!media.videoWidth) return noPreview();
       Preview.video(media);
       $("badge").textContent = "Live preview";
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) media.play().catch(() => {});
     };
   }
   media.onerror = noPreview;
@@ -100,7 +101,7 @@ function chosen() {
   const data = new FormData($("form"));
   const set = data.get("set");
   return {
-    look: data.get("look"), detail: data.get("detail"), motion: data.get("motion"),
+    look: data.get("look"), detail: data.get("detail"), motion: data.get("motion"), opening: data.get("opening"),
     chars: set === "own" ? $("own").value : set,
   };
 }
@@ -110,8 +111,14 @@ $("options").addEventListener("input", (event) => {
     $("own").hidden = event.target.value !== "own";
     if (!$("own").hidden) $("own").focus();
   }
+  matchOpening();
   Preview.set(chosen());
 });
+
+// "Type" builds the photo from nothing by itself, so it has no separate opening.
+function matchOpening() {
+  $("openings").hidden = !$("motions").hidden && chosen().motion === "type";
+}
 
 // --- progress ---------------------------------------------------------------
 

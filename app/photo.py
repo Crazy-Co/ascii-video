@@ -13,6 +13,7 @@ from .converter import (
     DEFAULT_CHARS, DETAILS, Atlas, ConversionError, Limits, VideoInfo,
     build_atlas, encode, grid_size, render,
 )
+from .swirl import SECONDS, opening
 
 MOTIONS = ("zoom", "wave", "type", "rain")
 FORMATS = ("JPEG", "PNG", "WEBP")
@@ -62,9 +63,12 @@ def load(path: Path, limits: Limits, cell: tuple[int, int]) -> tuple[Image.Image
 
 
 def frames(
-    image: Image.Image, grid: tuple[int, int], atlas: Atlas, look: str, motion: str, count: int
+    image: Image.Image, grid: tuple[int, int], atlas: Atlas, look: str, motion: str, count: int,
+    intro: int = 0,
 ) -> Iterator[np.ndarray]:
     """Every motion ends where it began, so the video loops cleanly.
+
+    intro is how many extra frames the swirl opening gets before the motion starts.
 
     app/static/preview.js draws the same motions in the browser. Change both together.
     """
@@ -116,6 +120,8 @@ def frames(
             flicker = head | ((glow > 0.25) & (random.random((rows, cols)) < 0.06))
             swap = np.where(flicker, random.integers(1, len(atlas.chars), (rows, cols)), -1)
 
+        if intro and number == 0:
+            yield from opening(pixels, atlas, look, intro, swap)
         yield render(pixels, atlas, look, swap)
 
 
@@ -128,14 +134,19 @@ def animate(
     chars: str = DEFAULT_CHARS,
     limits: Limits = Limits(),
     on_progress: Callable[[float], None] = lambda fraction: None,
+    swirl: bool = False,
 ) -> None:
     cell = DETAILS[detail]
     image, grid = load(source, limits, cell)
     atlas = build_atlas(chars, cell)
     count = max(1, round(limits.photo_seconds * limits.max_fps))
+    # The opening is part of the ten seconds. "type" starts from nothing already.
+    intro = min(round(SECONDS * limits.max_fps), count // 2) if swirl and motion != "type" else 0
+
+    made = frames(image, grid, atlas, look, motion, count - intro, intro)
 
     def counted() -> Iterator[np.ndarray]:
-        for done, frame in enumerate(frames(image, grid, atlas, look, motion, count), 1):
+        for done, frame in enumerate(made, 1):
             yield frame
             on_progress(min(done / count, 0.99))
 

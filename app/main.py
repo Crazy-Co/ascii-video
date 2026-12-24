@@ -65,6 +65,7 @@ def create_app() -> FastAPI:
         detail: Literal["chunky", "normal", "fine"] = "normal",
         chars: str = "",
         motion: Literal["zoom", "wave", "type", "rain"] = "zoom",
+        opening: Literal["none", "swirl"] = "none",
     ):
         """The request body is the photo or video itself. motion only affects photos."""
         jobs: JobQueue = app.state.jobs
@@ -76,7 +77,7 @@ def create_app() -> FastAPI:
         if length.isdigit() and int(length) > max_bytes:
             raise HTTPException(413, too_big)
         try:
-            job = jobs.reserve(look, detail, chars, motion)
+            job = jobs.reserve(look, detail, chars, motion, opening == "swirl")
         except QueueFull:
             raise HTTPException(
                 503, "Lots of people are converting right now. Please try again in a few minutes."

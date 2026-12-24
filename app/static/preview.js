@@ -1,9 +1,9 @@
 // Draws the ASCII look live in the browser, so people see it before they wait.
-// It mirrors app/converter.py and app/photo.py: change them together.
+// It mirrors app/converter.py, app/photo.py and app/swirl.py: change them together.
 const Preview = (() => {
   const CELLS = { chunky: [10, 20], normal: [7, 14], fine: [5, 10] };
   const STANDARD = " .`'-,:;~_^\"!/=+*<>i?lcrtjvxzsunoeaJLCYXTZUOQ0dbpqkhmwMWB8&%$#@";
-  const LONG_SIDE = 854, FPS = 15, LOOP = 10, OVERSAMPLE = 3;
+  const LONG_SIDE = 854, FPS = 15, LOOP = 10, INTRO = 3.5, OVERSAMPLE = 3;
   const canvas = document.getElementById("preview");
   const screen = canvas.getContext("2d");
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
@@ -14,9 +14,9 @@ const Preview = (() => {
     return g;
   };
 
-  let options = { look: "mono", detail: "normal", chars: "", motion: "zoom" };
+  let options = { look: "mono", detail: "normal", chars: "", motion: "zoom", opening: "none" };
   let source = null; // { kind: "demo" | "photo" | "video", element, width, height }
-  let atlas, grid, small, sharp, sharpPixels, still, frame, rain, noise;
+  let atlas, grid, small, sharp, sharpPixels, still, frame, rain, noise, riders;
   let began = 0, last = 0, playing = true;
 
   function buildAtlas(chars, [w, h]) {
@@ -44,7 +44,10 @@ const Preview = (() => {
       lookup[level] = i;
       shade[level] = Math.min(1, tone / Math.max(list[i].ink / most, 0.01));
     }
-    return { masks: list.map((glyph) => glyph.mask), lookup, shade };
+    const masks = list.map((glyph) => glyph.mask);
+    // Just the inked pixels, for characters that fly around in the opening.
+    const inked = masks.map((mask) => Uint16Array.from(mask.keys()).filter((i) => mask[i] > 40));
+    return { masks, inked, lookup, shade };
   }
 
   function stretchContrast(g, w, h) {
@@ -72,6 +75,7 @@ const Preview = (() => {
     frame = screen.createImageData(canvas.width, canvas.height);
     noise = Float32Array.from({ length: cols * rows }, Math.random);
     rain = Array.from({ length: cols }, () => [2 + Math.floor(Math.random() * 4), Math.random()]);
+    riders = makeRiders();
     if (source.kind === "photo") {
       const w = cols * OVERSAMPLE, h = rows * OVERSAMPLE;
       sharp = make(w, h);
@@ -180,18 +184,107 @@ const Preview = (() => {
     screen.putImageData(frame, 0, 0);
   }
 
+  // --- the opening: a wave, a whirlpool, then the picture ---
+
+  function smooth(value, start, end) {
+    const x = Math.min(Math.max((value - start) / (end - start), 0), 1);
+    return x * x * (3 - 2 * x);
+  }
+
+  function makeRiders() {
+    const { cols, rows } = grid;
+    return Array.from({ length: cols * rows }, (_, n) => {
+      const [a, b, c, d] = [Math.random(), Math.random(), Math.random(), Math.random()];
+      const homeX = (n % cols + 0.5) / cols, homeY = (Math.floor(n / cols) + 0.5) / rows;
+      const reach = Math.hypot(homeX - 0.5, homeY - 0.5) / 0.7071;
+      const ring = 0.12 + 0.88 * (0.75 * reach + 0.25 * c);
+      let angle = Math.atan2(homeY - 0.5, homeX - 0.5) + 0.5 * (d - 0.5);
+      angle += 0.3 * Math.sin(3 * angle - 9 * ring);
+      const far = 1.3 * c ** 1.3, along = b / 0.24;
+      return {
+        a, homeX, homeY, ring, angle, far,
+        glow: 0.22 + 0.3 * b,
+        lip: b < 0.24,
+        line: (Math.floor(d * 16) + 0.45 * a) / 16,
+        surface: 0.8 - 0.66 * Math.exp(-((far / 0.55) ** 2)),
+        bend: along * 1.35 * Math.PI - Math.PI / 2,
+        curl: (0.2 - 0.1 * along) * (1 - 0.5 * (1 - along) * (Math.floor(d * 5) + 0.4 * a) / 5),
+        land: 0.52 + 0.28 * (0.7 * reach + 0.3 * a),
+      };
+    });
+  }
+
+  function paintOpening(p) {
+    const [cells, swap] = cellsAt(0), { w, h } = grid, out = frame.data;
+    const width = canvas.width, height = canvas.height, color = options.look === "color";
+    for (let i = 0; i < out.length; i += 4) { out[i] = out[i + 1] = out[i + 2] = 0; out[i + 3] = 255; }
+    for (const [time, brightness] of [[Math.max(p - 0.5 / (INTRO * FPS), 0), 0.4], [p, 1]]) {
+      const front = -0.25 + time / 0.3;
+      riders.forEach((o, n) => {
+        const red = cells[n * 4], green = cells[n * 4 + 1], blue = cells[n * 4 + 2];
+        const gray = (red * 77 + green * 150 + blue * 29) >> 8, swapped = swap && swap[n] >= 0;
+        const peak = Math.max(red, green, blue, 1), shade = swapped ? gray / 255 : atlas.shade[gray];
+        let glyph = swapped ? swap[n] : atlas.lookup[gray];
+        const top = color ? shade * Math.max(red, green, blue) / peak : shade;
+        if (top < 0.25) glyph = 1 + Math.floor(o.a * (atlas.masks.length - 1));
+
+        let x, y;
+        if (o.lip) {
+          x = front + o.curl * Math.cos(o.bend) * height / width;
+          y = 0.34 + o.curl * Math.sin(o.bend);
+        } else {
+          x = front - o.far - 0.2 * Math.sin(Math.PI * o.line) * Math.exp(-3 * o.far);
+          y = o.surface + (1.03 - o.surface) * o.line + 0.018 * Math.sin(12 * o.far + 26 * time + 5 * o.line);
+        }
+        const turned = o.angle + 2 * Math.PI * time * (0.9 + (1 - o.ring)), pull = o.ring * (0.68 - 0.18 * time);
+        const whirl = smooth(time, 0.25 + 0.06 * o.a, 0.45 + 0.08 * o.a), settle = smooth(time, o.land, o.land + 0.2);
+        x += (0.5 + pull * Math.cos(turned) - x) * whirl;
+        y += (0.5 + pull * Math.sin(turned) - y) * whirl;
+        const left = Math.round((x + (o.homeX - x) * settle) * width - w / 2);
+        const up = Math.round((y + (o.homeY - y) * settle) * height - h / 2);
+        if (left <= -w || up <= -h || left >= width || up >= height) return;
+
+        const level = (part) => {
+          const own = color ? shade * part / peak : shade;
+          return brightness * (Math.max(own, o.glow) * (1 - settle) + own * settle);
+        };
+        const r = level(red), g = level(green), b = level(blue), mask = atlas.masks[glyph];
+        for (const i of atlas.inked[glyph]) {
+          const px = left + i % w, py = up + Math.floor(i / w);
+          if (px < 0 || py < 0 || px >= width || py >= height) continue;
+          const at = (py * width + px) * 4;
+          out[at] = mask[i] * r; out[at + 1] = mask[i] * g; out[at + 2] = mask[i] * b;
+        }
+      });
+    }
+    screen.putImageData(frame, 0, 0);
+  }
+
+  const hasOpening = () => options.opening === "swirl" && !(source.kind === "photo" && options.motion === "type");
+
+  function restart() {
+    began = performance.now();
+    if (source?.kind === "video") { source.element.pause(); source.element.currentTime = 0; }
+  }
+
   function tick(now) {
     requestAnimationFrame(tick);
     if (!playing || !source || document.hidden || now - last < 1000 / FPS - 4) return;
     if (calm.matches && last && !paint.stale) return;
     last = now;
     paint.stale = false;
-    paint(calm.matches ? 0.5 : ((now - began) / 1000 / LOOP) % 1);
+    if (calm.matches) return paint(0.5);
+    const intro = hasOpening() ? INTRO : 0, video = source.kind === "video" && source.element;
+    let seconds = (now - began) / 1000;
+    if (video ? video.ended : seconds >= LOOP) { restart(); seconds = 0; }
+    if (seconds < intro) return paintOpening(Math.max(seconds, 0) / intro);
+    if (video && video.paused && !video.ended) video.play().catch(() => {});
+    paint(Math.min((seconds - intro) / (LOOP - intro), 1));
   }
 
   function show(next) {
     source = next;
-    began = performance.now();
+    restart();
     rebuild();
     paint.stale = true;
   }
@@ -207,11 +300,14 @@ const Preview = (() => {
     photo: (element) => show({ kind: "photo", element, width: element.naturalWidth, height: element.naturalHeight }),
     video: (element) => show({ kind: "video", element, width: element.videoWidth, height: element.videoHeight }),
     set(changes) {
-      if (changes.motion && changes.motion !== options.motion) began = performance.now();
+      if (changes.motion !== options.motion || changes.opening !== options.opening) restart();
       options = { ...options, ...changes };
       rebuild();
       paint.stale = true;
     },
-    play(on) { playing = on; },
+    play(on) {
+      playing = on;
+      if (!on && source?.kind === "video") source.element.pause();
+    },
   };
 })();

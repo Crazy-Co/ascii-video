@@ -3,7 +3,8 @@ import pytest
 from PIL import Image
 
 from app import photo
-from app.converter import ConversionError, Limits, build_atlas
+from app.converter import DEFAULT_CHARS, ConversionError, Limits, build_atlas, render
+from app.swirl import opening
 from test_api import client, finish  # noqa: F401
 from test_converter import inspect
 
@@ -64,6 +65,24 @@ def test_rejects_huge_photo(photos, tmp_path):
         photo.animate(photos / "wide.jpg", tmp_path / "o.mp4", limits=Limits(max_photo_pixels=1000))
 
 
+@pytest.mark.parametrize("motion", ["zoom", "rain", "type"])
+def test_swirl_fits_in_ten_seconds(photos, tmp_path, motion):
+    photo.animate(photos / "wide.jpg", tmp_path / "o.mp4", motion, "color", swirl=True)
+    assert inspect(tmp_path / "o.mp4")[1] == pytest.approx(10, abs=0.1)
+
+
+@pytest.mark.parametrize("look", ["mono", "color"])
+def test_swirl_forms_the_picture(photos, look):
+    cell = (7, 14)
+    image, grid = photo.load(photos / "wide.jpg", Limits(), cell)
+    atlas = build_atlas(DEFAULT_CHARS, cell)
+    pixels = np.asarray(image.resize(grid))
+    made = [f.astype(int) for f in opening(pixels, atlas, look, 52)]
+    goal = render(pixels, atlas, look).astype(int)
+    assert made[0].shape == goal.shape
+    assert np.abs(made[-1] - goal).mean() < 3 < np.abs(made[25] - goal).mean()
+
+
 def test_png_limit_is_lower_and_suggests_jpg(photos, tmp_path):
     with pytest.raises(ConversionError, match="JPG"):
         photo.animate(photos / "alpha.png", tmp_path / "o.mp4", limits=Limits(max_png_pixels=1000))
@@ -71,6 +90,6 @@ def test_png_limit_is_lower_and_suggests_jpg(photos, tmp_path):
 
 def test_api_accepts_photos(client, photos):  # noqa: F811
     data = (photos / "wide.jpg").read_bytes()
-    job = finish(client, client.post("/api/jobs?motion=rain", content=data).json()["id"])
+    job = finish(client, client.post("/api/jobs?motion=rain&opening=swirl", content=data).json()["id"])
     assert job["status"] == "done", job
     assert client.post("/api/jobs?motion=nope", content=data).status_code == 422

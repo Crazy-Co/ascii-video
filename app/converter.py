@@ -192,25 +192,34 @@ def build_atlas(chars: str, cell: tuple[int, int]) -> Atlas:
     return Atlas(glyphs, lookup, shade.astype(np.uint16), "".join(chars[i] for i in order))
 
 
-def render(
+def pick(
     pixels: np.ndarray, atlas: Atlas, look: str, swap: np.ndarray | None = None
-) -> np.ndarray:
-    """Turn (rows, cols, 3) RGB pixels into a finished frame.
+) -> tuple[np.ndarray, np.ndarray]:
+    """Choose each cell's character and its strength, 0-256 (three values in color).
 
     swap optionally names a character for each cell, or -1 to choose by brightness.
     """
-    rows, cols, _ = pixels.shape
-    _, cell_h, cell_w = atlas.glyphs.shape
     gray = (pixels @ np.array([77, 150, 29], dtype=np.uint32)) >> 8
     index, shade = atlas.lookup[gray], atlas.shade[gray]
     if swap is not None:
         index = np.where(swap >= 0, swap, index)
         shade = np.where(swap >= 0, gray + 1, shade).astype(np.uint16)
-    frame = atlas.glyphs[index]  # rows, cols, cell_h, cell_w
-    frame = frame.transpose(0, 2, 1, 3).reshape(rows * cell_h, cols * cell_w)
     if look == "color":
         peak = np.maximum(pixels.max(axis=2, keepdims=True), 1).astype(np.uint32)
         shade = (pixels * shade[:, :, None].astype(np.uint32) // peak).astype(np.uint16)
+    return index, shade
+
+
+def render(
+    pixels: np.ndarray, atlas: Atlas, look: str, swap: np.ndarray | None = None
+) -> np.ndarray:
+    """Turn (rows, cols, 3) RGB pixels into a finished frame."""
+    rows, cols, _ = pixels.shape
+    _, cell_h, cell_w = atlas.glyphs.shape
+    index, shade = pick(pixels, atlas, look, swap)
+    frame = atlas.glyphs[index]  # rows, cols, cell_h, cell_w
+    frame = frame.transpose(0, 2, 1, 3).reshape(rows * cell_h, cols * cell_w)
+    if look == "color":
         frame = frame[:, :, None]
     shade = shade.repeat(cell_h, axis=0).repeat(cell_w, axis=1)
     return ((shade * frame) >> 8).astype(np.uint8)
@@ -226,7 +235,11 @@ def convert(
     chars: str = DEFAULT_CHARS,
     limits: Limits = Limits(),
     on_progress: Callable[[float], None] = lambda fraction: None,
+    swirl: bool = False,
 ) -> None:
+    """swirl adds an opening before the video, which then plays in full."""
+    from .swirl import SECONDS, opening
+
     info = probe(source, limits)
     cell = DETAILS[detail]
     cols, rows = grid_size(info, cell, limits.output_side)
@@ -235,6 +248,7 @@ def convert(
     # Some files don't state their length, so the frame count is checked too.
     max_frames = int((limits.max_seconds + 0.5) * info.fps) + 1
     expected = max(1, int((info.duration or limits.max_seconds) * info.fps))
+    intro = round(SECONDS * info.fps) if swirl else 0
     decode = [
         *FFMPEG, "-threads", "1", *SAFE_INPUT, "-i", str(source),
         "-map", "0:V:0", "-t", str(limits.max_seconds + 2),
@@ -253,10 +267,13 @@ def convert(
                     "so trim it and try again."
                 )
             pixels = np.frombuffer(raw, dtype=np.uint8).reshape(rows, cols, 3)
+            if swirl and count == 1:
+                yield from opening(pixels, atlas, look, intro)
             yield render(pixels, atlas, look)
             on_progress(min(count / expected, 0.99))
 
-    sound = [*SAFE_INPUT, "-vn", "-i", str(source)]
+    delay = ["-itsoffset", str(float(intro / info.fps))] if intro else []
+    sound = [*delay, *SAFE_INPUT, "-vn", "-i", str(source)]
     try:
         encode(frames(), target, (cols * cell[0], rows * cell[1]), fps, look, limits, sound, decoder)
     finally:
@@ -282,7 +299,7 @@ def encode(
         *FFMPEG, "-f", "rawvideo", "-pix_fmt", "gray" if look == "mono" else "rgb24",
         "-s", f"{size[0]}x{size[1]}", "-framerate", fps, "-i", "pipe:0", *(sound or []),
         "-map", "0:v:0", *(["-map", "1:a:0?"] if sound else []),
-        "-t", str(max(limits.max_seconds, limits.photo_seconds) + 0.5),
+        "-t", str(max(limits.max_seconds, limits.photo_seconds) + 4),
         # H.264 needs even dimensions; pad by a pixel when the grid is odd.
         "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-threads", "1",

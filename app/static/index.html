@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ASCII video maker</title>
+  <meta name="description" content="Turn a short video into moving text art. Free, no sign-up.">
+  <meta name="theme-color" content="#1c33d6">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%231c33d6'/><text x='16' y='24' font-family='monospace' font-size='24' font-weight='bold' text-anchor='middle' fill='white'>@</text></svg>">
+  <link rel="preload" href="JetBrainsMono-Bold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Turn your video into text</h1>
+      <p>Every frame gets redrawn with letters and symbols.</p>
+    </header>
+
+    <p id="error" class="error" role="alert" hidden></p>
+
+    <form id="form">
+      <label id="drop" class="drop">
+        <input id="file" type="file" accept="video/*,.mkv,.avi,.mov,.mp4,.webm">
+        <video id="chosen" muted playsinline loop hidden></video>
+        <span id="drop-text" class="drop-text">
+          <strong>Choose a video</strong>
+          <span class="only-mouse">or drop one here</span>
+        </span>
+      </label>
+      <p id="limits" class="hint">Up to 20 seconds and 50 MB. MP4, MOV, WebM, MKV or AVI.</p>
+
+      <fieldset class="looks">
+        <legend>Look</legend>
+        <label>
+          <input type="radio" name="look" value="mono" checked>
+          <img src="look-mono.png" alt="" width="320" height="180">
+          <span>White on black</span>
+        </label>
+        <label>
+          <input type="radio" name="look" value="color">
+          <img src="look-color.png" alt="" width="320" height="180">
+          <span>Original colors</span>
+        </label>
+      </fieldset>
+
+      <details>
+        <summary>More options</summary>
+        <fieldset class="detail">
+          <legend>Character size</legend>
+          <label><input type="radio" name="detail" value="chunky"><span>Large</span></label>
+          <label><input type="radio" name="detail" value="normal" checked><span>Medium</span></label>
+          <label><input type="radio" name="detail" value="fine"><span>Small</span></label>
+        </fieldset>
+        <label class="field" for="chars">Characters to draw with</label>
+        <input id="chars" type="text" maxlength="64" placeholder="Leave empty for the standard set"
+               autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="chars-hint">
+        <p id="chars-hint" class="hint">Try 01, or your name. Any order works.</p>
+      </details>
+
+      <button id="convert" type="submit" disabled>Convert video</button>
+    </form>
+
+    <section id="working" hidden aria-labelledby="stage">
+      <h2 id="stage" tabindex="-1">Uploading</h2>
+      <div id="bar" class="bar" role="progressbar" aria-labelledby="stage" aria-valuemin="0" aria-valuemax="100"><span aria-hidden="true"></span></div>
+      <p id="note" class="hint"></p>
+    </section>
+
+    <section id="finished" hidden aria-labelledby="finished-title">
+      <h2 id="finished-title" tabindex="-1">Your video is ready</h2>
+      <video id="result" controls playsinline loop></video>
+      <div class="actions">
+        <a id="download" class="button" download="ascii-video.mp4">Download video</a>
+        <button id="again" type="button" class="quiet">Convert another</button>
+      </div>
+      <p id="keep" class="hint"></p>
+    </section>
+  </main>
+  <footer>
+    <p>Your upload is deleted as soon as it's converted.</p>
+  </footer>
+  <noscript><p class="error">This page needs JavaScript to upload and convert videos.</p></noscript>
+  <script src="app.js"></script>
+</body>
+</html>

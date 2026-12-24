@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .converter import ConversionError, Limits, convert
+from .photo import animate, is_photo
 
 log = logging.getLogger("uvicorn.error")
 
@@ -26,6 +27,7 @@ class Job:
     look: str
     detail: str
     chars: str
+    motion: str = "zoom"
     id: str = field(default_factory=lambda: secrets.token_urlsafe(16))
     status: str = "uploading"  # uploading -> queued -> working -> done | error
     progress: float = 0.0
@@ -54,13 +56,13 @@ class JobQueue:
         self._worker = threading.Thread(target=self._run, daemon=True)
         self._worker.start()
 
-    def reserve(self, look: str, detail: str, chars: str) -> Job:
+    def reserve(self, look: str, detail: str, chars: str, motion: str = "zoom") -> Job:
         """Claim a place before the upload starts, so disk use stays bounded."""
         with self._changed:
             active = sum(job.finished_at is None for job in self._jobs.values())
             if active >= self.max_waiting:
                 raise QueueFull
-            job = Job(Path(tempfile.mkdtemp(dir=self.root)), look, detail, chars)
+            job = Job(Path(tempfile.mkdtemp(dir=self.root)), look, detail, chars, motion)
             self._jobs[job.id] = job
             return job
 
@@ -127,14 +129,18 @@ class JobQueue:
         status = "error"
         started = time.monotonic()
         try:
-            convert(job.source, job.result, job.look, job.detail, job.chars, self.limits, progress)
+            options = (job.look, job.detail, job.chars, self.limits, progress)
+            if is_photo(job.source):
+                animate(job.source, job.result, job.motion, *options)
+            else:
+                convert(job.source, job.result, *options)
             status = "done"
-            log.info("Converted a video in %.1f s", time.monotonic() - started)
+            log.info("Finished a video in %.1f s", time.monotonic() - started)
         except ConversionError as error:
             job.error = str(error)
         except Exception:
             log.exception("Conversion failed")
-            job.error = "Something went wrong while converting this video. Try a different one."
+            job.error = "Something went wrong while making this video. Try a different file."
         finally:
             job.source.unlink(missing_ok=True)
             if status == "error":

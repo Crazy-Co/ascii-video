@@ -16,13 +16,14 @@ from dataclasses import dataclass
 from fractions import Fraction
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterator
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 FONT_PATH = Path(__file__).parent / "fonts" / "JetBrainsMono-Bold.ttf"
-DEFAULT_CHARS = " .,:;-~=+*?%#&$8@"
+# Enough different weights that neighbouring tones rarely share a character.
+DEFAULT_CHARS = " .`'-,:;~_^\"!/=+*<>i?lcrtjvxzsunoeaJLCYXTZUOQ0dbpqkhmwMWB8&%$#@"
 MAX_CHARS = 64
 LOOKS = ("mono", "color")
 # Character cell size in output pixels: smaller cells mean finer detail.
@@ -34,6 +35,8 @@ SAFE_INPUT = [
     "-protocol_whitelist", "file",
     "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi",
 ]
+
+FFMPEG = ["nice", "-n", "10", "ffmpeg", "-v", "error", "-nostdin", "-y"]
 
 
 class ConversionError(Exception):
@@ -47,6 +50,9 @@ class Limits:
     output_side: int = 854
     max_fps: int = 15
     timeout: float = 900
+    photo_seconds: float = 10
+    max_photo_pixels: int = 50_000_000  # JPEGs, which can be opened at reduced size
+    max_png_pixels: int = 20_000_000  # PNG and WebP, which must be opened whole
 
 
 @dataclass(frozen=True)
@@ -59,7 +65,7 @@ class VideoInfo:
 
 def probe(path: Path, limits: Limits) -> VideoInfo:
     not_a_video = ConversionError(
-        "We couldn't read that file as a video. Try an MP4, MOV, WebM, MKV or AVI."
+        "We couldn't read that file. Try a common video or photo format, such as MP4, MOV, JPG or PNG."
     )
     try:
         result = subprocess.run(
@@ -168,6 +174,7 @@ def clean_chars(text: str) -> str:
 class Atlas:
     glyphs: np.ndarray  # (characters, cell height, cell width), lightest first
     lookup: np.ndarray  # brightness 0-255 -> index into glyphs
+    shade: np.ndarray  # brightness 0-255 -> how strongly to draw that glyph, 0-256
     chars: str
 
 
@@ -176,32 +183,36 @@ def build_atlas(chars: str, cell: tuple[int, int]) -> Atlas:
     glyphs = np.stack([_draw(c, cell) for c in chars])
     ink = glyphs.mean(axis=(1, 2))
     order = np.argsort(ink, kind="stable")
-    glyphs, ink = glyphs[order], ink[order]
-    # Half follows measured ink, half spreads the set evenly: true tones, but
-    # without leaving characters of similar weight unused.
-    even = np.linspace(0, 1, len(chars))
-    target = (ink / max(ink[-1], 1) + even) / 2
-    levels = np.arange(256)[:, None] / 255
-    lookup = np.abs(levels - target[None, :]).argmin(axis=1)
-    return Atlas(glyphs, lookup, "".join(chars[i] for i in order))
+    glyphs, ink = glyphs[order], ink[order] / max(ink.max(), 1)
+    # Use the lightest character that can reach a tone, then dim it to land on
+    # that tone exactly. Gradients stay smooth even with two characters.
+    tone = np.where(np.arange(256) < 8, 0, (np.arange(256) / 255) ** 1.1)
+    lookup = np.minimum(np.searchsorted(ink, tone * 0.98), len(ink) - 1)
+    shade = np.clip(tone / np.maximum(ink[lookup], 0.01), 0, 1) * 256
+    return Atlas(glyphs, lookup, shade.astype(np.uint16), "".join(chars[i] for i in order))
 
 
-def render(pixels: np.ndarray, atlas: Atlas, look: str) -> np.ndarray:
-    """Turn (rows, cols, 3) RGB pixels into a finished frame."""
+def render(
+    pixels: np.ndarray, atlas: Atlas, look: str, swap: np.ndarray | None = None
+) -> np.ndarray:
+    """Turn (rows, cols, 3) RGB pixels into a finished frame.
+
+    swap optionally names a character for each cell, or -1 to choose by brightness.
+    """
     rows, cols, _ = pixels.shape
     _, cell_h, cell_w = atlas.glyphs.shape
     gray = (pixels @ np.array([77, 150, 29], dtype=np.uint32)) >> 8
-    frame = atlas.glyphs[atlas.lookup[gray]]  # rows, cols, cell_h, cell_w
+    index, shade = atlas.lookup[gray], atlas.shade[gray]
+    if swap is not None:
+        index = np.where(swap >= 0, swap, index)
+        shade = np.where(swap >= 0, gray + 1, shade).astype(np.uint16)
+    frame = atlas.glyphs[index]  # rows, cols, cell_h, cell_w
     frame = frame.transpose(0, 2, 1, 3).reshape(rows * cell_h, cols * cell_w)
-    # Dense characters all look alike from a distance, so also shade each one by
-    # its pixel. Never below 30%, or shadows would be dimmed twice.
-    if look == "mono":
-        shade = 77 + (gray * 179 // 255)
-    else:
+    if look == "color":
         peak = np.maximum(pixels.max(axis=2, keepdims=True), 1).astype(np.uint32)
-        shade = pixels * (77 + peak * 179 // 255) // peak
+        shade = (pixels * shade[:, :, None].astype(np.uint32) // peak).astype(np.uint16)
         frame = frame[:, :, None]
-    shade = shade.astype(np.uint16).repeat(cell_h, axis=0).repeat(cell_w, axis=1)
+    shade = shade.repeat(cell_h, axis=0).repeat(cell_w, axis=1)
     return ((shade * frame) >> 8).astype(np.uint8)
 
 
@@ -224,52 +235,78 @@ def convert(
     # Some files don't state their length, so the frame count is checked too.
     max_frames = int((limits.max_seconds + 0.5) * info.fps) + 1
     expected = max(1, int((info.duration or limits.max_seconds) * info.fps))
-    # H.264 needs even dimensions; pad by a pixel when the grid is odd.
-    size = f"{cols * cell[0]}x{rows * cell[1]}"
-
-    base = ["nice", "-n", "10", "ffmpeg", "-v", "error", "-nostdin", "-y"]
     decode = [
-        *base, "-threads", "1", *SAFE_INPUT, "-i", str(source),
+        *FFMPEG, "-threads", "1", *SAFE_INPUT, "-i", str(source),
         "-map", "0:V:0", "-t", str(limits.max_seconds + 2),
         "-vf", f"fps={fps},scale={cols}:{rows}:flags=area",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
     ]
-    encode = [
-        *base, "-f", "rawvideo", "-pix_fmt", "gray" if look == "mono" else "rgb24",
-        "-s", size, "-framerate", fps, "-i", "pipe:0",
-        *SAFE_INPUT, "-vn", "-i", str(source),
-        "-map", "0:v:0", "-map", "1:a:0?", "-t", str(limits.max_seconds + 0.5),
+    decoder = subprocess.Popen(decode, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+    def frames() -> Iterator[np.ndarray]:
+        size, count = cols * rows * 3, 0
+        while len(raw := decoder.stdout.read(size)) == size:
+            count += 1
+            if count > max_frames:
+                raise ConversionError(
+                    f"This video is longer than {limits.max_seconds:g} seconds, "
+                    "so trim it and try again."
+                )
+            pixels = np.frombuffer(raw, dtype=np.uint8).reshape(rows, cols, 3)
+            yield render(pixels, atlas, look)
+            on_progress(min(count / expected, 0.99))
+
+    sound = [*SAFE_INPUT, "-vn", "-i", str(source)]
+    try:
+        encode(frames(), target, (cols * cell[0], rows * cell[1]), fps, look, limits, sound, decoder)
+    finally:
+        if decoder.poll() is None:
+            decoder.kill()
+        decoder.wait()
+        decoder.stdout.close()
+    on_progress(1.0)
+
+
+def encode(
+    frames: Iterator[np.ndarray],
+    target: Path,
+    size: tuple[int, int],
+    fps: str,
+    look: str,
+    limits: Limits,
+    sound: list[str] | None = None,
+    feeder: subprocess.Popen | None = None,
+) -> None:
+    """Write frames to an MP4. feeder is a process to stop too if time runs out."""
+    command = [
+        *FFMPEG, "-f", "rawvideo", "-pix_fmt", "gray" if look == "mono" else "rgb24",
+        "-s", f"{size[0]}x{size[1]}", "-framerate", fps, "-i", "pipe:0", *(sound or []),
+        "-map", "0:v:0", *(["-map", "1:a:0?"] if sound else []),
+        "-t", str(max(limits.max_seconds, limits.photo_seconds) + 0.5),
+        # H.264 needs even dimensions; pad by a pixel when the grid is odd.
         "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p",
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-threads", "1",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-threads", "1",
         "-c:a", "aac", "-b:a", "128k", "-ac", "2",
         "-map_metadata", "-1", "-movflags", "+faststart", str(target),
     ]
-
     timed_out = threading.Event()
-    frames = 0
+    wrote_any = False
     with tempfile.TemporaryFile() as log:
-        decoder = subprocess.Popen(decode, stdout=subprocess.PIPE, stderr=log)
-        encoder = subprocess.Popen(encode, stdin=subprocess.PIPE, stderr=log)
+        encoder = subprocess.Popen(command, stdin=subprocess.PIPE, stderr=log)
 
         def stop() -> None:
             timed_out.set()
-            decoder.kill()
             encoder.kill()
+            if feeder:
+                feeder.kill()
 
         timer = threading.Timer(limits.timeout, stop)
         timer.daemon = True
         timer.start()
         try:
-            while len(raw := decoder.stdout.read(cols * rows * 3)) == cols * rows * 3:
-                frames += 1
-                if frames > max_frames:
-                    raise ConversionError(
-                        f"This video is longer than {limits.max_seconds:g} seconds, "
-                        "so trim it and try again."
-                    )
-                pixels = np.frombuffer(raw, dtype=np.uint8).reshape(rows, cols, 3)
-                encoder.stdin.write(render(pixels, atlas, look).tobytes())
-                on_progress(min(frames / expected, 0.99))
+            for frame in frames:
+                encoder.stdin.write(frame.tobytes())
+                wrote_any = True
             encoder.stdin.close()
             encoder.wait()
         except BrokenPipeError:
@@ -278,18 +315,15 @@ def convert(
             timer.cancel()
             with contextlib.suppress(OSError):
                 encoder.stdin.close()
-            for process in (decoder, encoder):
-                if process.poll() is None:
-                    process.kill()
-                process.wait()
-            decoder.stdout.close()
+            if encoder.poll() is None:
+                encoder.kill()
+            encoder.wait()
         log.seek(0)
         details = log.read()[-2000:].decode(errors="replace")
 
     if timed_out.is_set():
-        raise ConversionError("This video took too long to convert. Try a shorter or smaller one.")
-    if frames == 0:
+        raise ConversionError("This took too long to convert. Try a shorter or smaller file.")
+    if not wrote_any:
         raise ConversionError("We couldn't find any pictures in that video. It may be damaged.")
     if encoder.returncode != 0:
         raise RuntimeError(f"ffmpeg failed to encode: {details}")
-    on_progress(1.0)

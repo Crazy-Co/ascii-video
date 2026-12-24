@@ -28,12 +28,13 @@ def create_app() -> FastAPI:
         output_side=int(setting("OUTPUT_SIZE", 854)),
         max_fps=int(setting("MAX_FPS", 15)),
         timeout=setting("TIMEOUT_SECONDS", 900),
+        photo_seconds=setting("PHOTO_SECONDS", 10),
     )
     max_mb = setting("MAX_UPLOAD_MB", 50)
     max_bytes = int(max_mb * 1024 * 1024)
     upload_timeout = setting("UPLOAD_TIMEOUT_SECONDS", 600)
     keep_minutes = setting("KEEP_MINUTES", 30)
-    too_big = f"That file is over the {max_mb:g} MB limit. Try a shorter or smaller video."
+    too_big = f"That file is over the {max_mb:g} MB limit. Try a shorter or smaller one."
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -55,7 +56,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/config")
     async def config():
-        return {"max_seconds": limits.max_seconds, "max_mb": max_mb, "keep_minutes": keep_minutes}
+        return {"max_seconds": limits.max_seconds, "max_mb": max_mb, "photo_seconds": limits.photo_seconds, "keep_minutes": keep_minutes}
 
     @app.post("/api/jobs", status_code=202)
     async def create_job(
@@ -63,8 +64,9 @@ def create_app() -> FastAPI:
         look: Literal["mono", "color"] = "mono",
         detail: Literal["chunky", "normal", "fine"] = "normal",
         chars: str = "",
+        motion: Literal["zoom", "wave", "type", "rain"] = "zoom",
     ):
-        """The request body is the video file itself."""
+        """The request body is the photo or video itself. motion only affects photos."""
         jobs: JobQueue = app.state.jobs
         try:
             chars = clean_chars(chars)
@@ -74,7 +76,7 @@ def create_app() -> FastAPI:
         if length.isdigit() and int(length) > max_bytes:
             raise HTTPException(413, too_big)
         try:
-            job = jobs.reserve(look, detail, chars)
+            job = jobs.reserve(look, detail, chars, motion)
         except QueueFull:
             raise HTTPException(
                 503, "Lots of people are converting right now. Please try again in a few minutes."
@@ -91,7 +93,7 @@ def create_app() -> FastAPI:
                             raise HTTPException(413, too_big)
                         file.write(chunk)
             if not received:
-                raise HTTPException(400, "That file is empty. Please choose a video.")
+                raise HTTPException(400, "That file is empty. Please choose a photo or video.")
             jobs.submit(job)
             submitted = True
         except TimeoutError:

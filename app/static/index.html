@@ -4,83 +4,97 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ASCII video maker</title>
-  <meta name="description" content="Turn a short video into moving text art. Free, no sign-up.">
-  <meta name="theme-color" content="#1c33d6">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='%231c33d6'/><text x='16' y='24' font-family='monospace' font-size='24' font-weight='bold' text-anchor='middle' fill='white'>@</text></svg>">
+  <meta name="description" content="Turn a photo or a short video into moving text art. Free, no sign-up.">
+  <meta name="theme-color" content="#f2f3f8" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#11131f" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%231c33d6'/><text x='16' y='24' font-family='monospace' font-size='24' font-weight='bold' text-anchor='middle' fill='white'>@</text></svg>">
   <link rel="preload" href="JetBrainsMono-Bold.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <header>
+    <h1>Turn photos and videos into moving text</h1>
+  </header>
+
   <main>
-    <header>
-      <h1>Turn your video into text</h1>
-      <p>Every frame gets redrawn with letters and symbols.</p>
-    </header>
+    <div id="stage" class="stage">
+      <canvas id="preview" width="854" height="476" role="img" aria-label="Preview of the text art"></canvas>
+      <video id="result" controls playsinline loop hidden></video>
+      <p id="badge" class="badge">Example</p>
+    </div>
 
-    <p id="error" class="error" role="alert" hidden></p>
+    <div class="panel">
+      <p id="error" class="error" role="alert" hidden></p>
 
-    <form id="form">
-      <label id="drop" class="drop">
-        <input id="file" type="file" accept="video/*,.mkv,.avi,.mov,.mp4,.webm">
-        <video id="chosen" muted playsinline loop hidden></video>
-        <span id="drop-text" class="drop-text">
-          <strong>Choose a video</strong>
-          <span class="only-mouse">or drop one here</span>
-        </span>
-      </label>
-      <p id="limits" class="hint">Up to 20 seconds and 50 MB. MP4, MOV, WebM, MKV or AVI.</p>
-
-      <fieldset class="looks">
-        <legend>Look</legend>
-        <label>
-          <input type="radio" name="look" value="mono" checked>
-          <img src="look-mono.png" alt="" width="320" height="180">
-          <span>White on black</span>
+      <form id="form">
+        <label id="pick" class="pick">
+          <input id="file" type="file" accept="image/jpeg,image/png,image/webp,video/*,.mkv,.avi,.mov,.mp4,.webm">
+          <strong id="pick-title">Choose a photo or video</strong>
+          <span id="pick-hint">Photos become a 10-second video</span>
         </label>
-        <label>
-          <input type="radio" name="look" value="color">
-          <img src="look-color.png" alt="" width="320" height="180">
-          <span>Original colors</span>
-        </label>
-      </fieldset>
 
-      <details>
-        <summary>More options</summary>
-        <fieldset class="detail">
-          <legend>Character size</legend>
-          <label><input type="radio" name="detail" value="chunky"><span>Large</span></label>
-          <label><input type="radio" name="detail" value="normal" checked><span>Medium</span></label>
-          <label><input type="radio" name="detail" value="fine"><span>Small</span></label>
-        </fieldset>
-        <label class="field" for="chars">Characters to draw with</label>
-        <input id="chars" type="text" maxlength="64" placeholder="Leave empty for the standard set"
-               autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="chars-hint">
-        <p id="chars-hint" class="hint">Try 01, or your name. Any order works.</p>
-      </details>
+        <div id="options" class="options">
+          <fieldset id="motions" hidden>
+            <legend>Animation</legend>
+            <div class="segments">
+              <label><input type="radio" name="motion" value="zoom" checked><span>Zoom</span></label>
+              <label><input type="radio" name="motion" value="wave"><span>Wave</span></label>
+              <label><input type="radio" name="motion" value="type"><span>Type</span></label>
+              <label><input type="radio" name="motion" value="rain"><span>Rain</span></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Color</legend>
+            <div class="segments">
+              <label><input type="radio" name="look" value="mono" checked><span>White</span></label>
+              <label><input type="radio" name="look" value="color"><span>Original</span></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Character size</legend>
+            <div class="segments">
+              <label><input type="radio" name="detail" value="chunky"><span>Large</span></label>
+              <label><input type="radio" name="detail" value="normal" checked><span>Medium</span></label>
+              <label><input type="radio" name="detail" value="fine"><span>Small</span></label>
+            </div>
+          </fieldset>
+          <fieldset>
+            <legend>Characters</legend>
+            <div class="segments">
+              <label><input type="radio" name="set" value="" checked><span>Mixed</span></label>
+              <label><input type="radio" name="set" value="01"><span>01</span></label>
+              <label><input type="radio" name="set" value="░▒▓█"><span>Blocks</span></label>
+              <label><input type="radio" name="set" value="own"><span>My own</span></label>
+            </div>
+            <input id="own" type="text" maxlength="64" placeholder="Type letters or symbols" aria-label="Your own characters"
+                   autocomplete="off" autocapitalize="off" spellcheck="false" hidden>
+          </fieldset>
+        </div>
 
-      <button id="convert" type="submit" disabled>Convert video</button>
-    </form>
+        <button id="convert" type="submit" disabled>Make video</button>
+      </form>
 
-    <section id="working" hidden aria-labelledby="stage">
-      <h2 id="stage" tabindex="-1">Uploading</h2>
-      <div id="bar" class="bar" role="progressbar" aria-labelledby="stage" aria-valuemin="0" aria-valuemax="100"><span aria-hidden="true"></span></div>
-      <p id="note" class="hint"></p>
-    </section>
+      <section id="working" hidden aria-labelledby="step">
+        <h2 id="step" tabindex="-1">Uploading</h2>
+        <div id="bar" class="bar" role="progressbar" aria-labelledby="step" aria-valuemin="0" aria-valuemax="100"><span aria-hidden="true"></span></div>
+        <p id="note" class="hint"></p>
+      </section>
 
-    <section id="finished" hidden aria-labelledby="finished-title">
-      <h2 id="finished-title" tabindex="-1">Your video is ready</h2>
-      <video id="result" controls playsinline loop></video>
-      <div class="actions">
-        <a id="download" class="button" download="ascii-video.mp4">Download video</a>
-        <button id="again" type="button" class="quiet">Convert another</button>
-      </div>
-      <p id="keep" class="hint"></p>
-    </section>
+      <section id="finished" hidden aria-labelledby="finished-title">
+        <h2 id="finished-title" tabindex="-1">Your video is ready</h2>
+        <div class="actions">
+          <a id="download" class="button" download="ascii-video.mp4">Download video</a>
+          <button id="share" type="button" class="quiet" hidden>Share</button>
+          <button id="again" type="button" class="quiet">Make another</button>
+        </div>
+        <p id="keep" class="hint"></p>
+      </section>
+    </div>
   </main>
-  <footer>
-    <p>Your upload is deleted as soon as it's converted.</p>
-  </footer>
-  <noscript><p class="error">This page needs JavaScript to upload and convert videos.</p></noscript>
+
+  <footer><p id="limits">Free, no sign-up. Your file is deleted as soon as it's converted.</p></footer>
+  <noscript><p class="error">This page needs JavaScript to convert files.</p></noscript>
+  <script src="preview.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 # ASCII video maker
 
-A small website that turns a short video into moving text art. Open the page, choose a video, pick a look, download the result. No accounts, no database, no paid services.
+A small website that turns photos and short videos into moving text art. Open the page, choose a file, see a live preview, download the result. Photos become a 10-second looping video with a zoom, wave, typing or rain animation. No accounts, no database, no paid services.
 
 ## Put it online for free
 
@@ -23,9 +23,11 @@ If Render ever shows a price while you set this up, check that the plan is **Fre
   | 1080p | about 2¾ minutes |
   | 4K | about 6 minutes |
 
+- A photo should take one to two minutes. That is an estimate from processor time, not a test on Render.
+- Photos can be up to 50 megapixels as JPG, or 20 as PNG or WebP. HEIC isn't supported.
 - One video is converted at a time and others wait in line.
 - If the server restarts, videos in progress are lost and need uploading again.
-- Render includes a limited amount of free monthly traffic. Finished 20-second videos are roughly 5–10 MB, and each is sent for both preview and download.
+- Render includes a limited amount of free monthly traffic. Finished videos are roughly 2–15 MB.
 
 ## Run it on your computer
 
@@ -55,12 +57,13 @@ Set these as environment variables. All are optional.
 | `MAX_WAITING` | 5 | Videos uploading, waiting or converting at once |
 | `TIMEOUT_SECONDS` | 900 | Give up on a conversion after this long |
 | `UPLOAD_TIMEOUT_SECONDS` | 600 | Give up on an upload after this long |
+| `PHOTO_SECONDS` | 10 | Length of a video made from a photo |
 | `KEEP_MINUTES` | 30 | How long results can be downloaded |
 
 Jobs are kept in memory, so run a single instance with a single worker.
 
 ## How it works
 
-`app/converter.py` asks ffmpeg to shrink each frame to one pixel per character, converts it to grayscale, and swaps every pixel for a character that uses a matching amount of ink. ffmpeg then packs the frames and the original sound into an MP4. `app/jobs.py` is the waiting line, `app/main.py` the web server, and `app/static/` the page.
+`app/converter.py` asks ffmpeg to shrink each frame to one pixel per character, converts it to grayscale, and swaps every pixel for a character that uses a matching amount of ink. ffmpeg then packs the frames and the original sound into an MP4. `app/photo.py` animates still photos with the same characters. `app/jobs.py` is the waiting line, `app/main.py` the web server, and `app/static/` the page. `app/static/preview.js` redraws the same look in the browser for the live preview, so change it together with the Python.
 
-The bundled JetBrains Mono font is under the SIL Open Font License (`app/fonts/OFL.txt`).
+The bundled JetBrains Mono and Onest fonts are under the SIL Open Font License (`app/fonts/OFL.txt` and `app/fonts/Onest-LICENSE.txt`).

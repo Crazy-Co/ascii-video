@@ -94,16 +94,13 @@ def opening(
     Places = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
     def swirl(p: float) -> Places:
-        """Everything circles the middle on rings, slowing as it falls into place."""
-        gap = 1.7 * cell_h / half
-        ring = (np.floor(reach / gap) + 0.5 + 0.45 * (a - 0.5)) * gap
+        """Everything circles the middle, each at its own radius and speed, then falls into place."""
         stop = 0.7 + 0.22 * reach + 0.05 * b
         left = np.clip(1 - p / stop, 0, 1) ** 1.4
-        # Rings wider than the screen are only partly full, so spread those out evenly.
-        spread = 0.3 + 6 * smooth(reach * half / min(mid_x, mid_y), 0.85, 1.25)
-        turned = angle + spread * (d - 0.5) + 2 * np.pi * (1.1 + 1.3 * (1 - reach)) * left
-        settle = smooth(p, stop - 0.24, stop)
-        return mid_x + ring * half * np.cos(turned), mid_y + ring * half * np.sin(turned), settle, 0 * a
+        # Random radii that drift in and out, so that no rings or patterns form.
+        away = 1.05 * c**0.6 * (1 + 0.25 * np.sin(2 * np.pi * d + (4 + 5 * a) * p)) * half
+        turned = angle + 0.3 * (d - 0.5) + 2 * np.pi * (0.8 + 0.8 * a + 1.1 * (1 - c)) * left
+        return mid_x + away * np.cos(turned), mid_y + away * np.sin(turned), smooth(p, stop - 0.24, stop), 0 * a
 
     def bang(p: float) -> Places:
         """A trembling spark bursts, then gravity pulls the pieces into place."""

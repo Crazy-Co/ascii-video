@@ -229,7 +229,7 @@ const Preview = (() => {
 
   function makeRiders() {
     const { cols, rows, w, h } = grid, midX = canvas.width / 2, midY = canvas.height / 2, half = Math.hypot(midX, midY);
-    const count = cols * rows, top = atlas.masks.length - 1, gap = 1.7 * h / half;
+    const count = cols * rows, top = atlas.masks.length - 1;
     const words = options.opening === "name" ? writeMessage(options.message, canvas.width, canvas.height) : { spots: [] };
     const order = shuffle(Array.from({ length: count }, (_, i) => i)), spots = words.spots.slice(0, count);
     if (!spots.length) spots.push([midX, midY]);
@@ -242,8 +242,6 @@ const Preview = (() => {
         a, b, c, d, homeX, homeY, reach, wordX, wordY,
         angle: Math.atan2(homeY - midY, homeX - midX),
         dim: 0.22 + 0.3 * b,
-        ring: (Math.floor(reach / gap) + 0.5 + 0.45 * (a - 0.5)) * gap,
-        spread: 0.3 + 6 * smooth(reach * half / Math.min(midX, midY), 0.85, 1.25),
         one: wide * Math.cos(2 * Math.PI * d), two: wide * Math.sin(2 * Math.PI * d), three: 2.4 * (b + c - 1),
         spare: options.opening === "name" && order[n] >= spots.length,
         heavy: top - Math.floor(a * Math.min(12, top)),
@@ -256,8 +254,9 @@ const Preview = (() => {
   const paths = {
     swirl(o, p, { midX, midY, half }) {
       const stop = 0.7 + 0.22 * o.reach + 0.05 * o.b, left = Math.min(Math.max(1 - p / stop, 0), 1) ** 1.4;
-      const turned = o.angle + o.spread * (o.d - 0.5) + 2 * Math.PI * (1.1 + 1.3 * (1 - o.reach)) * left;
-      return [midX + o.ring * half * Math.cos(turned), midY + o.ring * half * Math.sin(turned), smooth(p, stop - 0.24, stop), 0];
+      const away = 1.05 * o.c ** 0.6 * (1 + 0.25 * Math.sin(2 * Math.PI * o.d + (4 + 5 * o.a) * p)) * half;
+      const turned = o.angle + 0.3 * (o.d - 0.5) + 2 * Math.PI * (0.8 + 0.8 * o.a + 1.1 * (1 - o.c)) * left;
+      return [midX + away * Math.cos(turned), midY + away * Math.sin(turned), smooth(p, stop - 0.24, stop), 0];
     },
     bang(o, p, { midX, midY, half }) {
       const burst = Math.min(Math.max((p - 0.16) / 0.42, 0), 1);
